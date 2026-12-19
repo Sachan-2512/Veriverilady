@@ -1,5 +1,7 @@
 # Veriverilady
 
+La documentación del **TPF RISC-V de cinco etapas** está en [docs/README.md](docs/README.md). El alcance y el backlog están documentados; M0 continúa con las decisiones y contratos de diseño. **Retomar desde [M0: estado actual y próximo trabajo](docs/requirement/M0/README.md#retomar)**, comenzando por los contratos de memoria de US-002. El resto de este README describe la implementación existente del TP2 UART + ALU.
+
 El Proyecto integra una ALU con
 comunicacion UART sobre una placa Basys 3 con FPGA Artix-7. Una terminal escribe
 los operandos y el codigo de operacion mediante comandos, solicita el resultado
@@ -51,19 +53,39 @@ evitar cruces entre señales que cumplen objetivos diferentes.
 
 ### Camino de datos y control
 
-![Camino de datos y control de UART y ALU](docs/diagrams/uart_alu_data_control.svg)
+```mermaid
+flowchart LR
+    PC["Terminal PC"] -->|"rx"| RX["uart_rx"]
+    RX -->|"rx_data [7:0]"| IF["uart_interface"]
+    RX -.->|"rx_done"| IF
+    IF -->|"alu_A / alu_B [7:0], alu_OP [5:0]"| ALU["alu"]
+    ALU -->|"alu_result [7:0]"| IF
+    IF -->|"tx_data [7:0]"| TX["uart_tx"]
+    IF -.->|"tx_start"| TX
+    TX -.->|"tx_done"| IF
+    TX -->|"tx"| PC
+```
 
-[Fuente editable en Draw.io](docs/diagrams/uart_alu_data_control.drawio)
-
-Las lineas azules continuas representan datos o buses. Las lineas magenta
-discontinuas representan pulsos de control. Cada señal posee un puerto separado
-y las flechas indican su direccion.
+Las flechas continuas representan datos o buses; las discontinuas representan
+pulsos de control. Las señales agrupadas en una etiqueta corresponden a puertos
+separados de los modulos.
 
 ### Distribucion de clock, reset y tick
 
-![Distribucion de clock, reset y tick](docs/diagrams/uart_clock_reset_tick.svg)
-
-[Fuente editable en Draw.io](docs/diagrams/uart_clock_reset_tick.drawio)
+```mermaid
+flowchart LR
+    CLK["Clock de placa: 100 MHz"] --> WIZ["clk_wiz_0"]
+    WIZ -->|"clk_50MHz"| BAUD["baud_rate_gen"]
+    WIZ -->|"clk_50MHz"| RX["uart_rx"]
+    WIZ -->|"clk_50MHz"| IF["uart_interface"]
+    WIZ -->|"clk_50MHz"| TX["uart_tx"]
+    RST["reset"] --> BAUD
+    RST --> RX
+    RST --> IF
+    RST --> TX
+    BAUD -.->|"tick"| RX
+    BAUD -.->|"tick"| TX
+```
 
 La ALU no aparece en el segundo diagrama porque es combinacional: no recibe
 `clk`, `reset` ni `tick`.
@@ -501,17 +523,18 @@ casos forma parte del protocolo implementado en el TP2.
 
 ## Verificacion
 
-La verificacion se divide en pruebas unitarias para los bloques principales y
-una prueba de integracion que recorre el sistema completo desde `rx` hasta `tx`.
-Los cinco testbenches fueron ejecutados con exito en Vivado/XSim.
+La documentacion del TP2 registra pruebas unitarias de los bloques principales
+y una prueba de integracion desde `rx` hasta `tx`, con cinco testbenches
+ejecutados con exito en Vivado/XSim. Los bancos y sus logs no estan incluidos
+en este checkout; la tabla conserva los resultados documentados de ese TP.
 
-| Testbench | Estimulo y comprobacion realizada | Resultado |
+| Testbench | Estimulo y comprobacion realizada | Resultado documentado del TP2 |
 | --- | --- | --- |
-| [`baud_rate_gen_tb.v`](TP2_UART/TP2_UART.srcs/sim_1/new/baud_rate_gen_tb.v) | Usa parametros reducidos y comprueba que se generen 5 pulsos de `tick` durante 20 ciclos de clock. | Simulacion unitaria superada. |
-| [`uart_rx_tb.v`](TP2_UART/TP2_UART.srcs/sim_1/new/uart_rx_tb.v) | Aplica una trama 8N1 completa, LSB primero y con 16 ticks por bit; verifica que `data_out` reconstruya `8'hA5`. | Simulacion unitaria superada. |
-| [`uart_tx_tb.v`](TP2_UART/TP2_UART.srcs/sim_1/new/uart_tx_tb.v) | Solicita la transmision de `8'hA6`, muestrea cada simbolo en su centro y compara START, los 8 bits de datos y STOP. | Simulacion unitaria superada. |
-| [`uart_interface_tb.v`](TP2_UART/TP2_UART.srcs/sim_1/new/uart_interface_tb.v) | Inyecta comandos mediante `rx_data` y `rx_done`; comprueba la carga de opcode, A y B, la captura del resultado, la salida `tx_data` y la generacion de `tx_start`. | Simulacion unitaria superada. |
-| [`top_tb.v`](TP2_UART/TP2_UART.srcs/sim_1/new/top_tb.v) | Envia y recibe tramas sobre las lineas serie del `top`, atravesando Clocking Wizard, generador de tick, RX, Interface, ALU y TX. | Simulacion de integracion superada. |
+| `baud_rate_gen_tb.v` | Usa parametros reducidos y comprueba que se generen 5 pulsos de `tick` durante 20 ciclos de clock. | Simulacion unitaria superada. |
+| `uart_rx_tb.v` | Aplica una trama 8N1 completa, LSB primero y con 16 ticks por bit; verifica que `data_out` reconstruya `8'hA5`. | Simulacion unitaria superada. |
+| `uart_tx_tb.v` | Solicita la transmision de `8'hA6`, muestrea cada simbolo en su centro y compara START, los 8 bits de datos y STOP. | Simulacion unitaria superada. |
+| `uart_interface_tb.v` | Inyecta comandos mediante `rx_data` y `rx_done`; comprueba la carga de opcode, A y B, la captura del resultado, la salida `tx_data` y la generacion de `tx_start`. | Simulacion unitaria superada. |
+| `top_tb.v` | Envia y recibe tramas sobre las lineas serie del `top`, atravesando Clocking Wizard, generador de tick, RX, Interface, ALU y TX. | Simulacion de integracion superada. |
 
 ### Recorrido de la prueba de integracion
 
@@ -538,37 +561,41 @@ de su PLL porque el `top` no utiliza una salida `locked`.
 
 ## Estado de implementacion
 
-El proyecto dispone del recorrido RTL, su verificacion, la implementacion para
-Basys 3 y una aplicacion de terminal compatible con el protocolo de comandos.
+Las fuentes RTL disponibles estan en la raiz del repositorio. La tabla conserva
+tambien los antecedentes de verificacion, implementacion para Basys 3 y aplicacion
+de terminal del TP2. Los testbenches, configuracion generada del Clocking Wizard,
+XDC, bitstream y script de terminal mencionados no estan incluidos en este checkout.
 
-| Elemento | Estado actual |
+| Elemento | Fuentes disponibles y antecedentes del TP2 |
 | --- | --- |
-| [`baud_rate_gen.v`](TP2_UART/TP2_UART.srcs/sources_1/new/baud_rate_gen.v) | Implementado y verificado mediante su testbench unitario. |
-| [`uart_rx.v`](TP2_UART/TP2_UART.srcs/sources_1/new/uart_rx.v) | Implementado y verificado con la recepcion de una trama 8N1. |
-| [`uart_tx.v`](TP2_UART/TP2_UART.srcs/sources_1/new/uart_tx.v) | Implementado y verificado mediante la reconstruccion de su trama serie. |
-| [`fsm_generic.v`](TP2_UART/TP2_UART.srcs/sources_1/new/fsm_generic.v) | Implementado como registro parametrizable del estado actual; utilizado por RX, TX e Interface. |
-| [`alu.v`](TP2_UART/TP2_UART.srcs/sources_1/new/alu.v) | Implementado como bloque combinacional y ejercitado por la simulacion de integracion. |
-| [`uart_interface.v`](TP2_UART/TP2_UART.srcs/sources_1/new/uart_interface.v) | Implementado con el protocolo de comandos y verificado a nivel unitario. |
-| [`top.v`](TP2_UART/TP2_UART.srcs/sources_1/new/top.v) | Implementado como integracion estructural, sintetizado e implementado correctamente en Vivado. |
+| [`baud_rate_gen.v`](baud_rate_gen.v) | Implementado y verificado mediante su testbench unitario. |
+| [`uart_rx.v`](uart_rx.v) | Implementado y verificado con la recepcion de una trama 8N1. |
+| [`uart_tx.v`](uart_tx.v) | Implementado y verificado mediante la reconstruccion de su trama serie. |
+| [`fsm_generic.v`](fsm_generic.v) | Implementado como registro parametrizable del estado actual; utilizado por RX, TX e Interface. |
+| [`alu.v`](alu.v) | Implementado como bloque combinacional y ejercitado por la simulacion de integracion. |
+| [`uart_interface.v`](uart_interface.v) | Implementado con el protocolo de comandos y verificado a nivel unitario. |
+| [`top.v`](top.v) | Implementado como integracion estructural, sintetizado e implementado correctamente en Vivado. |
 | Clocking Wizard | IP generado en Vivado e instanciado por `top`: recibe 100 MHz y entrega `clk_50MHz`. Esta integracion no utiliza una salida `locked`. |
-| [Testbenches](TP2_UART/TP2_UART.srcs/sim_1/new/) | Cinco simulaciones unitarias y de integracion ejecutadas con exito en Vivado/XSim. |
-| [`constraints.xdc`](TP2_UART/TP2_UART.srcs/constrs_1/new/constraints.xdc) | Define el clock de 100 MHz, `reset` en `btnC` y las lineas `rx`/`tx` del puente USB-UART de la Basys 3. |
-| [`top.bit`](FPGA_BIN/top.bit) | Bitstream generado y utilizado para programar la Basys 3. |
-| [`python_uart.py`](python_uart/python_uart.py) | Aplicacion de terminal para Linux implementada y utilizada en la validacion; envia la secuencia comando/dato y recibe un byte de resultado. |
+| Testbenches | Cinco simulaciones unitarias y de integracion documentadas para el TP2; bancos ausentes en este checkout. |
+| `constraints.xdc` | Define el clock de 100 MHz, `reset` en `btnC` y las lineas `rx`/`tx` del puente USB-UART de la Basys 3. |
+| `top.bit` | Bitstream generado y utilizado para programar la Basys 3. |
+| `python_uart.py` | Aplicacion de terminal para Linux implementada y utilizada en la validacion; envia la secuencia comando/dato y recibe un byte de resultado. |
 | Prueba fisica UART | Comunicacion PC-FPGA validada correctamente con la Basys 3 programada. |
 
-La presencia del bitstream confirma que el diseño completo atraveso sintesis e
-implementacion. Las simulaciones superadas verifican el comportamiento RTL y la
-prueba en placa confirma el recorrido fisico entre la terminal, el puente
-USB-UART, la FPGA y la respuesta recibida por la PC.
+Los resultados anteriores describen la validacion documentada del TP2. El flujo
+de construccion y las pruebas del TPF se preparan en [US-003](docs/requirement/M1/README.md#us-003)
+y [US-006](docs/requirement/M1/README.md#us-006), con la Nexys 4 DDR y los artefactos
+correspondientes al nuevo diseño.
 
 ## Ejecucion en placa
 
-Para reproducir la validacion fisica se necesita una Basys 3 conectada mediante
-USB y Python 3 con el paquete `pyserial` disponible.
+El procedimiento documentado del TP2 supone disponer de su bitstream y script
+de terminal, ademas de una Basys 3 conectada mediante USB y Python 3 con
+`pyserial`. Esos dos artefactos se mencionan por nombre porque no estan incluidos
+en este checkout.
 
 1. Programar la FPGA desde Vivado Hardware Manager con
-   [`FPGA_BIN/top.bit`](FPGA_BIN/top.bit).
+   `FPGA_BIN/top.bit`.
 2. Identificar el puerto serie asignado por Linux:
 
    ```bash
@@ -576,7 +603,7 @@ USB y Python 3 con el paquete `pyserial` disponible.
    ```
 
 3. Si el puerto detectado no es `/dev/ttyUSB1`, actualizar la constante `PORT`
-   de [`python_uart.py`](python_uart/python_uart.py).
+   de `python_uart.py`.
 4. Ejecutar la terminal:
 
    ```bash
